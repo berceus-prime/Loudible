@@ -3,7 +3,7 @@
 # Tags with a pre-release suffix become pre-releases.
 #
 # Next to the app the release carries the FFmpeg source tarball and package build script,
-# which the bundled LGPL notices promise (see "Releasing" in README.md).
+# which the bundled LGPL notices promise (see "Packaging and releases" in AGENTS.md).
 # Required secrets: MACOS_CERTIFICATE (base64 Developer ID Application .p12),
 # MACOS_CERTIFICATE_PASSWORD, NOTARY_APPLE_ID, NOTARY_PASSWORD (app-specific).
 # Required variables: MACOS_SIGNING_IDENTITY, NOTARY_TEAM_ID.

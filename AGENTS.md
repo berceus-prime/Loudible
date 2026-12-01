@@ -23,6 +23,8 @@ user-facing description; read it for the export flow and FFmpeg licensing detail
   library. It uses file-system-synchronized groups; new files in `App/Loudible/` need no
   pbxproj edit. Bundle id, version and Info.plist keys live in its build settings and
 `App/Info.plist` . All other code belongs in the package.
+* Alamofire is resolved through Swift Package Manager. Keep `Package.resolved` committed;
+  when updating Alamofire, refresh `Licenses/Alamofire.txt` from that version's license.
 
 ## Commands
 
@@ -38,6 +40,8 @@ source Scripts/env.sh && swift build   # compile check
 open App/Loudible.xcodeproj      # run with ⌘R, previews in the canvas
 Scripts/build-app.sh                   # build/Loudible.app via xcodebuild, release, ad-hoc signed
 Scripts/verify-app.sh                  # arm64, minos, signatures, bundled dylibs, LGPL, FFmpeg loads
+Scripts/make-dmg.sh                    # package build/Loudible.app into build/Loudible.dmg
+Scripts/local-release.sh               # test, sign, notarize, and prepare manual release assets
 source Scripts/env.sh && swift run Loudible   # run for development
 ```
 
@@ -87,6 +91,17 @@ galleries and include the regenerated HTML and PNG files with the change. Filter
 `--output` scratch renders are useful while iterating, but do not replace regenerating all
 source-local galleries for the final change.
 
+## Dead-code analysis
+
+`Scripts/dead-code.sh` uses the pinned SwiftLint `unused_declaration` analyzer, including public
+and open declarations. It builds the package and tests in a fresh scratch directory to collect
+a complete compiler log, preserves the normal development build cache, and writes the log to
+`.build/dead-code/build.log`. Test references count as uses; the Xcode app shell is outside this
+package build. The command fails on unused declarations or build and analysis errors. Extra
+arguments go to `swiftlint analyze`, for example `Scripts/dead-code.sh --reporter json`.
+Review findings before removing code because runtime entry points and generated macro references
+may need closer inspection. This check runs separately from `Scripts/test.sh` and the pre-commit hook.
+
 ## Architecture and layering (enforced)
 
 | Target | May use |
@@ -109,9 +124,12 @@ the manifests give Scheduling any dependencies, the queue dependencies other tha
 Core or Presentation behind a protocol, implement it in an adapter, and wire it up in
 `CompositionRoot` ( `LoudibleApp.swift` ).
 
+Bylaws rules live in `Tests/ArchitectureTests/Bylaws.swift` and run with the test suite.
+
 ## Tests
 
 * Swift Testing (`import Testing`,   `@Suite`,   `#expect`), not XCTest.
+* The test targets may use the test-only PropertyBased dependency for generated inputs and shrinking.
 * Doubles and helpers are in `Tests/TestSupport` (`MockAudibleAPI`,   `InMemoryCredentialStore`, 
 `MockDownloader` , `MockConverter` , `TestClock` , `TemporaryDirectory` , `Fixtures` ). Reuse them
   rather than adding new mocks per test file.
@@ -180,6 +198,54 @@ reason; `build-ffmpeg.sh` and `verify-app.sh` reject GPL/non-free builds. To upg
 follow the steps at the top of `Packages/LoudibleFFmpeg/Scripts/ffmpeg-version.sh` (signature check, then record the
 SHA-256), and update the `61.*` libavformat check in `env.sh` and the dylib names in
 `verify-app.sh` if the major versions change.
+
+`Scripts/build-app.sh` bundles the three FFmpeg dynamic libraries in
+`Loudible.app/Contents/Frameworks`. The app also ships
+`Contents/Resources/THIRD_PARTY_NOTICES.txt` (version, configuration, source URL and SHA-256),
+`Contents/Resources/Licenses/FFmpeg/` (LGPL text), and `Contents/Resources/Credits.html`
+(the credit shown in About). Users can replace the separate FFmpeg libraries.
+
+## Packaging and releases
+
+`Scripts/make-dmg.sh` packages `build/Loudible.app` with an Applications shortcut. With a
+Developer ID signing identity and either `NOTARY_KEYCHAIN_PROFILE` or all three `NOTARY_*`
+credentials, it notarizes and staples the app and DMG. Without a signing identity it produces
+an unsigned DMG containing the existing app.
+
+For a manual GitHub release on this Mac, save notarization credentials once in Keychain:
+
+```sh
+xcrun notarytool store-credentials LoudibleLocal \
+  --apple-id "your-apple-id@example.com" \
+  --team-id 8MW22W8HWB
+Scripts/local-release.sh
+```
+
+`notarytool` prompts for an app-specific password, validates the credentials, and saves them
+in Keychain; keep the password out of commands and the repository. `local-release.sh` defaults
+to the current Developer ID certificate fingerprint and the `LoudibleLocal` profile. Set
+`LOCAL_RELEASE_CERT_SHA1` or `NOTARY_KEYCHAIN_PROFILE` to override either default. The script
+tests the project, builds and verifies a Developer ID signed app, creates and notarizes the DMG,
+and checks stapling and the artifacts. It submits only the DMG for notarization. It stops on
+failures and prints Apple's log for a rejected
+submission. It does not install the app or publish a release. Upload both files from
+`build/local-release/v<version>/`: `Loudible-v<version>-arm64.dmg` and
+`Loudible-v<version>-FFmpeg-source.zip`. The source ZIP contains the verified FFmpeg tarball,
+`build-ffmpeg.sh`, and `ffmpeg-version.sh` at its root. The script prints both SHA-256 hashes.
+
+Pushing a version tag such as `v1.2.3` runs `.github/workflows/release.yml`. It requires GitHub
+repository secrets `MACOS_CERTIFICATE` (base64 Developer ID Application `.p12`),
+`MACOS_CERTIFICATE_PASSWORD`, `NOTARY_APPLE_ID`, and `NOTARY_PASSWORD` (app-specific), plus
+repository variables `MACOS_SIGNING_IDENTITY` and `NOTARY_TEAM_ID`. The workflow fails before
+building if any are missing. It imports the certificate into a temporary keychain, signs with
+hardened runtime and a secure timestamp, notarizes and staples the app and DMG, publishes the
+release assets, and removes the temporary keychain. Unlike the local release, CI attaches the
+FFmpeg source tarball and its build scripts as separate assets alongside the app ZIP and DMG.
+
+Every release must include the FFmpeg source named in
+`Packages/LoudibleFFmpeg/Scripts/ffmpeg-version.sh` and the package's `build-ffmpeg.sh` and
+`ffmpeg-version.sh`; the bundled notices promise these. The verified tarball is stored in
+`Packages/LoudibleFFmpeg/Vendor/downloads/` after building FFmpeg.
 
 ## Runtime state (for manual testing)
 
