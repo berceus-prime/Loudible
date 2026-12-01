@@ -1,0 +1,136 @@
+# Builds, tests, signs, and notarizes Loudible.app for every version tag
+# (v1.2.3, v1.2.3-beta.1), then publishes a ZIP and DMG as a GitHub release.
+# Tags with a pre-release suffix become pre-releases.
+#
+# Next to the app the release carries the FFmpeg source tarball and package build script,
+# which the bundled LGPL notices promise (see "Releasing" in README.md).
+# Required secrets: MACOS_CERTIFICATE (base64 Developer ID Application .p12),
+# MACOS_CERTIFICATE_PASSWORD, NOTARY_APPLE_ID, NOTARY_PASSWORD (app-specific).
+# Required variables: MACOS_SIGNING_IDENTITY, NOTARY_TEAM_ID.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # GitHub's Xcode 27 image (macOS 27, arm64). Its images are keyed by Xcode version, not macOS.
+    runs-on: xcode-27
+    timeout-minutes: 120
+    env:
+      TAG: ${{ github.ref_name }}
+      MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+      MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+      SIGNING_IDENTITY: ${{ vars.MACOS_SIGNING_IDENTITY }}
+      NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+      NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+      NOTARY_TEAM_ID: ${{ vars.NOTARY_TEAM_ID }}
+    steps:
+      - name: Check release configuration
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+              echo "::error::'$TAG' is not a version tag like v1.2.3"
+              exit 1
+          fi
+          for name in MACOS_CERTIFICATE MACOS_CERTIFICATE_PASSWORD SIGNING_IDENTITY \
+              NOTARY_APPLE_ID NOTARY_PASSWORD NOTARY_TEAM_ID; do
+              if [ -z "${!name}" ]; then
+                  echo "::error::Missing release signing configuration: $name"
+                  exit 1
+              fi
+          done
+
+      - uses: actions/checkout@v5
+
+      - name: Select Xcode 27
+        run: |
+          # The Command Line Tools cannot build the package (no SwiftUI macro plugins). Use the
+          # image's release Xcode 27, not the newest one: the image also carries betas.
+          xcode=/Applications/Xcode_27.app
+          if [ ! -d "$xcode" ]; then
+              echo "::error::No $xcode on this runner. Installed: $(ls -d /Applications/Xcode*.app | tr '\n' ' ')"
+              exit 1
+          fi
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$xcode/Contents/Developer" xcodebuild -version
+
+      - name: Cache FFmpeg
+        uses: actions/cache@v4
+        with:
+          path: Packages/LoudibleFFmpeg/Vendor
+          key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Packages/LoudibleFFmpeg/Scripts/ffmpeg-version.sh', 'Packages/LoudibleFFmpeg/Scripts/build-ffmpeg.sh') }}
+
+      - name: Build FFmpeg
+        run: Scripts/build-ffmpeg.sh
+
+      - name: Test
+        run: Scripts/test.sh
+
+      - name: Import the signing certificate
+        run: |
+          umask 077
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(uuidgen)"
+          certificate="$RUNNER_TEMP/certificate.p12"
+          trap 'rm -f "$certificate"' EXIT
+          printf '%s' "$MACOS_CERTIFICATE" | base64 --decode > "$certificate"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$certificate" -k "$keychain" \
+              -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -k "$keychain_password" "$keychain"
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v -p codesigning "$keychain" | grep -F "$SIGNING_IDENTITY"
+
+      - name: Build app
+        run: APP_VERSION="${TAG#v}" Scripts/build-app.sh
+
+      - name: Verify app
+        run: Scripts/verify-app.sh
+
+      - name: Build and notarize DMG
+        run: Scripts/make-dmg.sh
+
+      - name: Package
+        run: |
+          source Packages/LoudibleFFmpeg/Scripts/ffmpeg-version.sh
+          mkdir -p dist
+          ditto -c -k --sequesterRsrc --keepParent build/Loudible.app "dist/Loudible-$TAG-arm64.zip"
+          cp build/Loudible.dmg "dist/Loudible-$TAG-arm64.dmg"
+          cp "Packages/LoudibleFFmpeg/Vendor/downloads/ffmpeg-$FFMPEG_VERSION.tar.xz" dist/
+          cp Packages/LoudibleFFmpeg/Scripts/build-ffmpeg.sh dist/
+          cp Packages/LoudibleFFmpeg/Scripts/ffmpeg-version.sh dist/
+          (cd dist && shasum -a 256 * > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          source Packages/LoudibleFFmpeg/Scripts/ffmpeg-version.sh
+          prerelease=()
+          case "$TAG" in *-*) prerelease=(--prerelease) ;; esac
+          cat > notes.md <<NOTES
+          Apple Silicon, macOS ${FFMPEG_MINIMUM_MACOS} or later. The ZIP and DMG contain a
+          Developer ID signed, notarized app. The DMG is also signed and notarized.
+
+          Bundles FFmpeg ${FFMPEG_VERSION} (LGPL-2.1-or-later) as separate dynamic libraries. Its source
+          (\`ffmpeg-${FFMPEG_VERSION}.tar.xz\`) and the script that builds it (\`build-ffmpeg.sh\`) are attached.
+          NOTES
+          gh release create "$TAG" dist/* \
+              --title "Loudible ${TAG#v}" \
+              --notes-file notes.md --generate-notes \
+              --verify-tag ${prerelease[@]+"${prerelease[@]}"}
+
+      - name: Remove the signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
