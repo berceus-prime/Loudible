@@ -9,9 +9,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/bkrmendy/Loudible/releases/latest"><img src="https://img.shields.io/github/v/release/bkrmendy/Loudible?include_prereleases" alt="Latest release"></a>
-  <a href="https://github.com/bkrmendy/Loudible/releases"><img src="https://img.shields.io/github/downloads/bkrmendy/Loudible/total" alt="Downloads"></a>
-  <a href="https://github.com/bkrmendy/Loudible/actions/workflows/release.yml"><img src="https://github.com/bkrmendy/Loudible/actions/workflows/release.yml/badge.svg" alt="Release build"></a>
+  <a href="https://github.com/berceus-prime/Loudible/releases/latest"><img src="https://img.shields.io/github/v/release/berceus-prime/Loudible?include_prereleases" alt="Latest release"></a>
+  <a href="https://github.com/berceus-prime/Loudible/releases"><img src="https://img.shields.io/github/downloads/berceus-prime/Loudible/total" alt="Downloads"></a>
+  <a href="https://github.com/berceus-prime/Loudible/actions/workflows/release.yml"><img src="https://github.com/berceus-prime/Loudible/actions/workflows/release.yml/badge.svg" alt="Release build"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-blue?logo=apple" alt="macOS 14 or later">
   <img src="https://img.shields.io/badge/Apple%20Silicon-arm64-lightgrey" alt="Apple Silicon">
   <img src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white" alt="Swift 6">
@@ -36,7 +36,7 @@ it does not use or change Libation's settings, database, or folders.
 ## Install
 
 Download `Loudible-<tag>-arm64.dmg` from the
-[latest release](https://github.com/bkrmendy/Loudible/releases/latest), open it, and drag Loudible
+[latest release](https://github.com/berceus-prime/Loudible/releases/latest), open it, and drag Loudible
 to Applications. The release also includes `Loudible-<tag>-arm64.zip` if you prefer a ZIP.
 Both contain the Developer ID signed, notarized app; the DMG is signed and notarized too.
 Requires an Apple Silicon Mac with macOS 14 or later.
